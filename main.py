@@ -143,11 +143,155 @@ class Tracker:
         hsv = cv.cvtColor(self.unModifiedFrame, cv.COLOR_BGR2HSV)
 
         mask = cv.inRange(hsv, lowHSV, highHSV)
+        mask = self.clean_and_isolate_largest(mask)
 
-        self.unModifiedFrame = cv.bitwise_and(self.unModifiedFrame,self.unModifiedFrame, mask= mask)
+        center = self.findCenter(mask)
+
+        confidence = self.detect_object_pose(mask);
+
+
+        
+
+        self.frame = cv.bitwise_and(self.unModifiedFrame,self.unModifiedFrame, mask= mask)
+        self.unModifiedFrame = cv.circle(self.unModifiedFrame,center,2,(255,255,0),3)
+        self.unModifiedFrame = cv.putText(self.unModifiedFrame, ("angle: " + str(confidence["angle"]) + " confidence: " + str(confidence["confidence"])), confidence["center"], 1, 2.0, (255,255,0),1)
 
     def findPendulum(self, threshold):
+        
         return
+    
+    def findCenter(self, mask):
+
+        # Compute image moments
+        M = cv.moments(mask)
+
+        if M["m00"] == 0:
+            # No foreground pixels
+            return None
+
+        cx = int(M["m10"] / M["m00"])
+        cy = int(M["m01"] / M["m00"])
+
+        return (cx, cy)
+    
+    def findAngle(self, mask):
+
+        # Find contours
+        contours, _ = cv.findContours(mask, cv.RETR_EXTERNAL,cv.CHAIN_APPROX_SIMPLE)
+
+        if len(contours) == 0:
+            return None
+
+        # Take largest contour (your object)
+        cnt = max(contours, key=cv.contourArea)
+
+        # Minimum area rectangle
+        rect = cv.minAreaRect(cnt)
+        ((cx, cy), (w, h), angle) = rect
+
+        # OpenCV angle quirks:
+        # angle is in range [-90, 0)
+        # Adjust so angle follows long axis
+
+        if w < h:
+            angle = angle + 90
+
+        # Convert to 0–180 range
+        if angle < 0:
+            angle += 180
+
+        return angle
+    
+    def cleanMask(self, mask):
+        kernel = cv.getStructuringElement(cv.MORPH_ELLIPSE, (5,5))
+
+        mask = cv.morphologyEx(mask, cv.MORPH_OPEN, kernel)
+        mask = cv.morphologyEx(mask, cv.MORPH_CLOSE, kernel)
+
+        return mask
+    
+    def clean_and_isolate_largest(self,mask):
+
+        kernel = cv.getStructuringElement(cv.MORPH_ELLIPSE, (5,5))
+
+        # Remove speckles
+        mask = cv.morphologyEx(mask, cv.MORPH_OPEN, kernel)
+        mask = cv.morphologyEx(mask, cv.MORPH_CLOSE, kernel)
+
+        contours, _ = cv.findContours(mask, cv.RETR_EXTERNAL,cv.CHAIN_APPROX_SIMPLE)
+
+        if not contours:
+            return None
+
+        # Keep only largest contour
+        largest = max(contours, key=cv.contourArea)
+
+        isolated = np.zeros_like(mask)
+        cv.drawContours(isolated, [largest], -1, 255, -1)
+
+        return isolated
+    
+    def detect_object_pose(self,mask,expected_aspect=5.0,expected_area=None):
+
+        isolated = self.clean_and_isolate_largest(mask)
+
+        if isolated is None:
+            return None
+
+        contours, _ = cv.findContours(isolated, cv.RETR_EXTERNAL,cv.CHAIN_APPROX_SIMPLE)
+
+        cnt = contours[0]
+        area = cv.contourArea(cnt)
+
+        rect = cv.minAreaRect(cnt)
+        (cx, cy), (w, h), angle = rect
+
+        if w == 0 or h == 0:
+            return None
+
+        aspect = max(w,h) / min(w,h)
+
+        # Fix OpenCV angle
+        if w < h:
+            angle += 90
+        if angle < 0:
+            angle += 180
+
+        # Solidity
+        hull = cv.convexHull(cnt)
+        hull_area = cv.contourArea(hull)
+        solidity = area / hull_area if hull_area > 0 else 0
+
+        # ---- Confidence terms ----
+
+        # Aspect score (perfect = 1)
+        aspect_score = max(0, 1 - abs(aspect - expected_aspect) / expected_aspect)
+
+        # Solidity score
+        solidity_score = np.clip(solidity, 0, 1)
+
+        # Area score (optional calibration)
+        if expected_area:
+            area_score = max(0, 1 - abs(area - expected_area) / expected_area)
+        else:
+            area_score = 1.0
+
+        # Weighted confidence
+        confidence = (
+            0.4 * aspect_score +
+            0.4 * solidity_score +
+            0.2 * area_score
+        )
+
+        return {
+            "center": (int(cx), int(cy)),
+            "angle": angle,
+            "confidence": float(np.clip(confidence, 0, 1)),
+            "area": area,
+            "aspect": aspect,
+            "solidity": solidity
+        }
+
 
 
     
@@ -165,10 +309,11 @@ def main():
             print("Can't receive frame (stream end?). Exiting ...")
             break
         # Our operations on the frame come here
-        track.maskHSV((1,1,1),(255,255,255))
-        track.getCircles(100,0)
-        track.getLines(20, 10)
-        track.findParallel(20,20)
+        track.maskHSV((110,20,20),(130,255,255))
+
+        track.maskHSV((0,20,20),(5,255,255))
+        
+
         # Display the resulting frame
         cv.imshow('frame', track.getFrame())
         if cv.waitKey(1) == ord('q'):
