@@ -9,9 +9,10 @@ import numpy as np
 # 1: Tracker.captureFrame() ; updates the unModifiedFrame and frame in Tracker
 # 2: check Tracker.getRet() ; make sure the frameCapture() was successful, if ret is true then the capture was successful
 # 3: use various pipeline functions, all of them automatically add the data to the unModifiedFrame, the functions are:
-# getCircles(maxRadius,minRadius) ; marks all circles found in the current frame
-# findLines(minLength,maxGap)
-
+# getCircles(maxRadius,minRadius) ; marks all circles found in the current frame and adds them to circleList
+# findLines(minLength,maxGap) ; marks all lines found in the current frame and adds them to lineList
+# maskAndFindHSV(self, minHSV, maxHSV) ; finds the largest object and angle of the object for a HSV range
+# 4: cv.imshow('(window name', Tracker.getFrame()) or Tracker.getPendulum() to get data
 
 class Tracker:
 
